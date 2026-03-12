@@ -1,5 +1,5 @@
 //@version=5
-strategy("North Star Ultimate - BUNKER FINAL V2.1 SR", overlay=true, initial_capital=10000, currency=currency.USD)
+strategy("North Star Ultimate - BUNKER FINAL V3 SR", overlay=true, initial_capital=10000, currency=currency.USD)
 
 // =========================================================
 // PARAMÈTRES
@@ -51,6 +51,16 @@ spaceWarnPct = input.float(0.80, "SPACE jaune si résistance < (%)", step=0.1, g
 spaceBlockPct = input.float(0.35, "SPACE rouge si résistance < (%)", step=0.05, group=groupSR)
 showSRLines = input.bool(true, "Afficher Support / Résistance", group=groupSR)
 
+groupSignals = "Signaux avancés"
+setRsiMin       = input.float(55.0, "SET RSI min", step=0.1, group=groupSignals)
+setRsiMax       = input.float(68.0, "SET RSI max", step=0.1, group=groupSignals)
+setMinDistRes   = input.float(0.60, "SET distance min résistance (%)", step=0.05, group=groupSignals)
+explVolFactor   = input.float(1.30, "EXPLOSION volume x moyenne", step=0.05, group=groupSignals)
+trapLookback    = input.int(10, "TRAP lookback", minval=3, group=groupSignals)
+trapVolFactor   = input.float(1.15, "TRAP volume x moyenne", step=0.05, group=groupSignals)
+oneSignalPerLeg = input.bool(true, "Limiter à 1 signal par impulsion", group=groupSignals)
+trapBodyConfirm = input.bool(true, "TRAP: confirmer par couleur bougie", group=groupSignals)
+
 groupTable = "Tableau BUNKER"
 vPos     = input.string("Centre", "Position verticale", options=["Haut", "Centre", "Bas"], group=groupTable)
 hPos     = input.string("Centre", "Position horizontale", options=["Gauche", "Centre", "Droite"], group=groupTable)
@@ -65,7 +75,9 @@ showKCFill      = input.bool(true, "Remplir Keltner", group=groupVisu)
 showStop        = input.bool(true, "Afficher Stop", group=groupVisu)
 showSession     = input.bool(true, "Fond session actif", group=groupVisu)
 showSignals     = input.bool(true, "Afficher Signal Achat", group=groupVisu)
-showSetupReady  = input.bool(true, "Afficher Setup Ready", group=groupVisu)
+showSetupReady  = input.bool(true, "Afficher SET filtré", group=groupVisu)
+showExplosion   = input.bool(true, "Afficher EXPLOSION", group=groupVisu)
+showTrap        = input.bool(true, "Afficher TRAP violet", group=groupVisu)
 
 // =========================================================
 // COULEURS
@@ -81,6 +93,8 @@ panelBg      = color.new(color.rgb(20, 24, 34), 20)
 borderColor  = color.rgb(120, 120, 120)
 srResColor   = color.rgb(255, 152, 0)
 srSupColor   = color.rgb(120, 200, 255)
+explColor    = color.orange
+trapColor    = color.purple
 
 txtSize = tblSize == "Petit" ? size.small : tblSize == "Grand" ? size.large : size.normal
 
@@ -142,6 +156,7 @@ active = not na(time(timeframe.period, sess, tz))
 // Tendance locale
 pente = ((ema200 - ema200[5]) / ema200[5]) * 100
 trendLocalOK = close > ema200 and pente > penteMin
+trendLocalBear = close < ema200 and pente < -penteMin
 
 // Distance EMA200
 dist200 = ema200 != 0 ? ((close - ema200) / ema200) * 100 : na
@@ -150,6 +165,7 @@ dist200 = ema200 != 0 ? ((close - ema200) / ema200) * 100 : na
 momFast = ta.stoch(close, high, low, 14)
 momSlow = ta.sma(momFast, 3)
 momentumOK = momFast > momSlow
+momentumDown = momFast < momSlow
 
 // Prix / volume / range
 priceGood = close > ema20 and close > ema200
@@ -164,12 +180,7 @@ rangeLikely = math.abs(pente) < 0.08 and math.abs(dist200) < 0.30 and rsiVal > 4
 dayMove = high - low
 atrMove = atrVal != 0 ? dayMove / atrVal : na
 
-// Pré-breakout
-setupReady  = compressAny and close > ema20 and rsiVal > 50 and volume >= volMA and momentumOK
-
-// =========================================================
-// SUPPORT / RÉSISTANCE
-// =========================================================
+// Support / Résistance
 resistance = ta.highest(high, srLen)
 support    = ta.lowest(low, srLen)
 
@@ -182,6 +193,9 @@ spaceOK      = not spaceBlocked and not spaceWarn
 
 spaceText  = spaceBlocked ? "BLOQUE" : spaceWarn ? "LIMITE" : "OK"
 spaceColor = spaceBlocked ? bearColor : spaceWarn ? warnColor : bullColor
+
+// Pré-breakout ancien
+setupReadyRaw = compressAny and close > ema20 and rsiVal > 50 and volume >= volMA and momentumOK
 
 // =========================================================
 // FILTRE TENDANCE 1H
@@ -196,6 +210,7 @@ htfText = htfBull ? "BULL" : htfBear ? "BEAR" : "RANGE"
 htfColor = htfBull ? bullColor : htfBear ? bearColor : warnColor
 
 trendHTFOK = not useHTFTrend or htfBull
+trendHTFBearOK = not useHTFTrend or htfBear
 
 // =========================================================
 // FILTRE MARCHÉ GLOBAL
@@ -220,6 +235,100 @@ marketText = marketBull ? "OK" : "FAIBLE"
 marketColor = marketBull ? bullColor : bearColor
 
 marketFilterOK = not useMarketFilter or marketBull
+
+// =========================================================
+// NOUVEAUX SIGNAUX : SET / EXPLOSION / TRAP
+// =========================================================
+
+// SET filtré
+setFilteredRaw =
+     active and
+     strategy.position_size == 0 and
+     trendLocalOK and
+     trendHTFOK and
+     close > ema20 and
+     close > ema200 and
+     compressAny and
+     rsiVal >= setRsiMin and
+     rsiVal <= setRsiMax and
+     volume >= volMA * volMult and
+     momentumOK and
+     distResPct > setMinDistRes and
+     not spaceBlocked
+
+// EXPLOSION
+momentumStart = ta.crossover(rsiVal, 55)
+
+explosionRaw =
+     active and
+     strategy.position_size == 0 and
+     trendLocalOK and
+     trendHTFOK and
+     close > ema20 and
+     close > ema200 and
+     compressAny and
+     volume >= volMA * explVolFactor and
+     momentumStart and
+     distResPct > setMinDistRes and
+     not spaceBlocked
+
+// TRAP
+trapSupport    = ta.lowest(low[1], trapLookback)
+trapResistance = ta.highest(high[1], trapLookback)
+
+bearTrapRaw =
+     active and
+     strategy.position_size == 0 and
+     trendLocalOK and
+     trendHTFOK and
+     low < trapSupport and
+     close > trapSupport and
+     close > ema20 and
+     rsiVal > 50 and
+     volume >= volMA * trapVolFactor and
+     distResPct > setMinDistRes and
+     not spaceBlocked
+
+bullTrapRaw =
+     active and
+     strategy.position_size == 0 and
+     trendLocalBear and
+     trendHTFBearOK and
+     high > trapResistance and
+     close < trapResistance and
+     close < ema20 and
+     rsiVal < 50 and
+     volume >= volMA * trapVolFactor
+
+bearTrap = bearTrapRaw and (not trapBodyConfirm or close > open)
+bullTrap = bullTrapRaw and (not trapBodyConfirm or close < open)
+
+// Limiteur 1 signal par impulsion
+var bool lockSET  = false
+var bool lockEXP  = false
+var bool lockTRAP = false
+
+resetImpulse = close < ema20 or rsiVal < 50 or momentumDown
+
+if resetImpulse
+    lockSET  := false
+    lockEXP  := false
+    lockTRAP := false
+
+setSignal = oneSignalPerLeg ? (setFilteredRaw and not lockSET) : setFilteredRaw
+explosionSignal = oneSignalPerLeg ? (explosionRaw and not lockEXP) : explosionRaw
+trapSignal = oneSignalPerLeg ? ((bearTrap or bullTrap) and not lockTRAP) : (bearTrap or bullTrap)
+
+if setSignal
+    lockSET := true
+
+if explosionSignal
+    lockEXP := true
+
+if trapSignal
+    lockTRAP := true
+
+setupReady = setSignal
 
 // =========================================================
 // ENTRÉE
@@ -302,7 +411,10 @@ plot(showSRLines ? support : na, color=color.new(srSupColor, 10), linewidth=2, t
 bgcolor(showSession and active ? color.new(bullColor, 96) : na)
 
 plotshape(showSignals and longCondition, title="Signal Achat", style=shape.triangleup, location=location.belowbar, color=color.lime, size=size.small, text="BUY")
-plotshape(showSetupReady and setupReady and strategy.position_size == 0, title="Setup Ready", style=shape.circle, location=location.belowbar, color=warnColor, size=size.tiny, text="SET")
+plotshape(showSetupReady and setSignal, title="SET filtré", style=shape.circle, location=location.belowbar, color=warnColor, size=size.tiny, text="SET", textcolor=color.black)
+plotshape(showExplosion and explosionSignal, title="EXPLOSION", style=shape.triangleup, location=location.belowbar, color=explColor, size=size.small, text="EXP", textcolor=color.black)
+plotshape(showTrap and bearTrap and trapSignal, title="Bear Trap", style=shape.diamond, location=location.belowbar, color=trapColor, size=size.small, text="TRAP", textcolor=color.white)
+plotshape(showTrap and bullTrap and trapSignal, title="Bull Trap", style=shape.diamond, location=location.abovebar, color=trapColor, size=size.small, text="TRAP", textcolor=color.white)
 
 // =========================================================
 // COULEURS D'ÉTAT
@@ -321,23 +433,24 @@ atrColor      = atrMove < 0.8 ? bullColor : atrMove <= 1.5 ? warnColor : bearCol
 // =========================================================
 // TEXTES ÉTAT
 // =========================================================
-momText      = momentumOK ? "OK" : "WAIT"
-priceText    = priceGood ? "OK" : priceWeak ? "FAIBLE" : "MOYEN"
-volumeText   = volGood ? "FORT" : volLow ? "BAS" : "MOYEN"
-compressText = compressStrong ? "SQUEEZE" : compressWarn ? "SETUP" : "LIBRE"
-rangeText    = rangeLikely ? "ON" : "OFF"
-statusText   = strategy.position_size != 0 ? (tp1Done ? "TP1 / BE" : "IN") : "WAIT"
-setupText    = setupReady ? "READY" : "NO"
+momText        = momentumOK ? "OK" : "WAIT"
+priceText      = priceGood ? "OK" : priceWeak ? "FAIBLE" : "MOYEN"
+volumeText     = volGood ? "FORT" : volLow ? "BAS" : "MOYEN"
+compressText   = compressStrong ? "SQUEEZE" : compressWarn ? "SETUP" : "LIBRE"
+rangeText      = rangeLikely ? "ON" : "OFF"
+statusText     = strategy.position_size != 0 ? (tp1Done ? "TP1 / BE" : "IN") : "WAIT"
+setupText      = setSignal ? "READY" : "NO"
+signalText     = explosionSignal ? "EXP" : bearTrap ? "TRAP B" : bullTrap ? "TRAP H" : setSignal ? "SET" : "-"
 
 // =========================================================
 // TABLEAU BUNKER
 // =========================================================
-var table ck = table.new(position=tblPos, columns=2, rows=15, bgcolor=panelBg, frame_color=borderColor, frame_width=1, border_color=borderColor, border_width=1)
+var table ck = table.new(position=tblPos, columns=2, rows=16, bgcolor=panelBg, frame_color=borderColor, frame_width=1, border_color=borderColor, border_width=1)
 table.set_position(ck, tblPos)
 
 if barstate.islastconfirmedhistory or barstate.isrealtime
     table.cell(ck, 0, 0, "BUNKER", bgcolor=headBg, text_color=textColor, text_size=txtSize)
-    table.cell(ck, 1, 0, "FINAL V2.1", bgcolor=headBg, text_color=textColor, text_size=txtSize)
+    table.cell(ck, 1, 0, "FINAL V3", bgcolor=headBg, text_color=textColor, text_size=txtSize)
 
     table.cell(ck, 0, 1, "PENTE", text_color=textColor, bgcolor=panelBg, text_size=txtSize)
     table.cell(ck, 1, 1, str.tostring(pente, "#.##") + "%", text_color=penteColor, bgcolor=panelBg, text_size=txtSize)
@@ -378,13 +491,19 @@ if barstate.islastconfirmedhistory or barstate.isrealtime
     table.cell(ck, 0, 13, "DIST SUP", text_color=infoColor, bgcolor=panelBg, text_size=txtSize)
     table.cell(ck, 1, 13, str.tostring(distSupPct, "#.##") + "%", text_color=infoColor, bgcolor=panelBg, text_size=txtSize)
 
-    table.cell(ck, 0, 14, "STATUT", text_color=infoColor, bgcolor=panelBg, text_size=txtSize)
-    table.cell(ck, 1, 14, statusText + " | " + setupText + " | " + spaceText, text_color=statusColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 0, 14, "SIGNAL", text_color=infoColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 14, signalText, text_color=explosionSignal ? explColor : (bearTrap or bullTrap) ? trapColor : setSignal ? warnColor : neutralColor, bgcolor=panelBg, text_size=txtSize)
+
+    table.cell(ck, 0, 15, "STATUT", text_color=infoColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 15, statusText + " | " + setupText + " | " + spaceText, text_color=statusColor, bgcolor=panelBg, text_size=txtSize)
 
 // =========================================================
 // ALERTES
 // =========================================================
 alertcondition(longCondition, title="Signal Long", message="North Star Ultimate LONG sur {{ticker}}")
-alertcondition(setupReady, title="Setup Ready", message="North Star Ultimate SETUP READY sur {{ticker}}")
+alertcondition(setSignal, title="SET filtré", message="North Star Ultimate SET filtré sur {{ticker}}")
+alertcondition(explosionSignal, title="EXPLOSION", message="North Star Ultimate EXPLOSION sur {{ticker}}")
+alertcondition(bearTrap, title="Bear Trap violet", message="North Star Ultimate BEAR TRAP sur {{ticker}}")
+alertcondition(bullTrap, title="Bull Trap violet", message="North Star Ultimate BULL TRAP sur {{ticker}}")
 stopHit = strategy.position_size > 0 and not na(trailStop) and close < trailStop
 alertcondition(stopHit, title="Stop touché", message="Stop touché sur {{ticker}}")
