@@ -1,5 +1,5 @@
 //@version=5
-strategy("North Star Ultimate - BUNKER FINAL V3 SR", overlay=true, initial_capital=10000, currency=currency.USD)
+strategy("North Star Ultimate - BUNKER FINAL V3.1 SR", overlay=true, initial_capital=10000, currency=currency.USD)
 
 // =========================================================
 // PARAMÈTRES
@@ -180,7 +180,9 @@ rangeLikely = math.abs(pente) < 0.08 and math.abs(dist200) < 0.30 and rsiVal > 4
 dayMove = high - low
 atrMove = atrVal != 0 ? dayMove / atrVal : na
 
-// Support / Résistance
+// =========================================================
+// SUPPORT / RÉSISTANCE
+// =========================================================
 resistance = ta.highest(high, srLen)
 support    = ta.lowest(low, srLen)
 
@@ -193,9 +195,6 @@ spaceOK      = not spaceBlocked and not spaceWarn
 
 spaceText  = spaceBlocked ? "BLOQUE" : spaceWarn ? "LIMITE" : "OK"
 spaceColor = spaceBlocked ? bearColor : spaceWarn ? warnColor : bullColor
-
-// Pré-breakout ancien
-setupReadyRaw = compressAny and close > ema20 and rsiVal > 50 and volume >= volMA and momentumOK
 
 // =========================================================
 // FILTRE TENDANCE 1H
@@ -239,8 +238,6 @@ marketFilterOK = not useMarketFilter or marketBull
 // =========================================================
 // NOUVEAUX SIGNAUX : SET / EXPLOSION / TRAP
 // =========================================================
-
-// SET filtré
 setFilteredRaw =
      active and
      strategy.position_size == 0 and
@@ -256,7 +253,6 @@ setFilteredRaw =
      distResPct > setMinDistRes and
      not spaceBlocked
 
-// EXPLOSION
 momentumStart = ta.crossover(rsiVal, 55)
 
 explosionRaw =
@@ -272,7 +268,6 @@ explosionRaw =
      distResPct > setMinDistRes and
      not spaceBlocked
 
-// TRAP
 trapSupport    = ta.lowest(low[1], trapLookback)
 trapResistance = ta.highest(high[1], trapLookback)
 
@@ -400,7 +395,7 @@ plotKCUpper = plot(showKC ? kcUpper : na, color=color.new(borderColor, 35), line
 plotKCLower = plot(showKC ? kcLower : na, color=color.new(borderColor, 35), linewidth=1, title="KC Lower")
 plot(showKC ? kcBasis : na, color=color.new(color.gray, 70), linewidth=1, title="KC Basis")
 
-kcFillColor = showKC and showKCFill ? color.new(borderColor, 90) : na
+kcFillColor = showKC and showKCFill ? color.new(borderColor, 95) : na
 fill(plotKCUpper, plotKCLower, color=kcFillColor, title="KC Fill")
 
 plot(showStop ? trailStop : na, color=color.orange, style=plot.style_linebr, linewidth=2, title="Trailing Stop")
@@ -433,14 +428,26 @@ atrColor      = atrMove < 0.8 ? bullColor : atrMove <= 1.5 ? warnColor : bearCol
 // =========================================================
 // TEXTES ÉTAT
 // =========================================================
-momText        = momentumOK ? "OK" : "WAIT"
-priceText      = priceGood ? "OK" : priceWeak ? "FAIBLE" : "MOYEN"
-volumeText     = volGood ? "FORT" : volLow ? "BAS" : "MOYEN"
-compressText   = compressStrong ? "SQUEEZE" : compressWarn ? "SETUP" : "LIBRE"
-rangeText      = rangeLikely ? "ON" : "OFF"
-statusText     = strategy.position_size != 0 ? (tp1Done ? "TP1 / BE" : "IN") : "WAIT"
-setupText      = setSignal ? "READY" : "NO"
-signalText     = explosionSignal ? "EXP" : bearTrap ? "TRAP B" : bullTrap ? "TRAP H" : setSignal ? "SET" : "-"
+momText      = momentumOK ? "OK" : "WAIT"
+priceText    = priceGood ? "OK" : priceWeak ? "FAIBLE" : "MOYEN"
+volumeText   = volGood ? "FORT" : volLow ? "BAS" : "MOYEN"
+compressText = compressStrong ? "SQUEEZE" : compressWarn ? "SETUP" : "LIBRE"
+rangeText    = rangeLikely ? "ON" : "OFF"
+statusText   = strategy.position_size != 0 ? (tp1Done ? "TP1 / BE" : "IN") : "WAIT"
+setupText    = setSignal ? "READY" : "NO"
+signalText   = explosionSignal ? "EXP" : bearTrap ? "TRAP B" : bullTrap ? "TRAP H" : setSignal ? "SET" : "-"
+
+signalBg =
+     explosionSignal ? color.new(explColor, 15) :
+     (bearTrap or bullTrap) ? color.new(trapColor, 15) :
+     setSignal ? color.new(warnColor, 15) :
+     color.new(panelBg, 0)
+
+signalTxtColor =
+     explosionSignal ? color.black :
+     (bearTrap or bullTrap) ? color.white :
+     setSignal ? color.black :
+     neutralColor
 
 // =========================================================
 // TABLEAU BUNKER
@@ -450,7 +457,7 @@ table.set_position(ck, tblPos)
 
 if barstate.islastconfirmedhistory or barstate.isrealtime
     table.cell(ck, 0, 0, "BUNKER", bgcolor=headBg, text_color=textColor, text_size=txtSize)
-    table.cell(ck, 1, 0, "FINAL V3", bgcolor=headBg, text_color=textColor, text_size=txtSize)
+    table.cell(ck, 1, 0, "FINAL V3.1", bgcolor=headBg, text_color=textColor, text_size=txtSize)
 
     table.cell(ck, 0, 1, "PENTE", text_color=textColor, bgcolor=panelBg, text_size=txtSize)
     table.cell(ck, 1, 1, str.tostring(pente, "#.##") + "%", text_color=penteColor, bgcolor=panelBg, text_size=txtSize)
@@ -492,7 +499,7 @@ if barstate.islastconfirmedhistory or barstate.isrealtime
     table.cell(ck, 1, 13, str.tostring(distSupPct, "#.##") + "%", text_color=infoColor, bgcolor=panelBg, text_size=txtSize)
 
     table.cell(ck, 0, 14, "SIGNAL", text_color=infoColor, bgcolor=panelBg, text_size=txtSize)
-    table.cell(ck, 1, 14, signalText, text_color=explosionSignal ? explColor : (bearTrap or bullTrap) ? trapColor : setSignal ? warnColor : neutralColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 14, signalText, text_color=signalTxtColor, bgcolor=signalBg, text_size=txtSize)
 
     table.cell(ck, 0, 15, "STATUT", text_color=infoColor, bgcolor=panelBg, text_size=txtSize)
     table.cell(ck, 1, 15, statusText + " | " + setupText + " | " + spaceText, text_color=statusColor, bgcolor=panelBg, text_size=txtSize)
