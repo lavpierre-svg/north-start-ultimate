@@ -1,0 +1,390 @@
+//@version=5
+strategy("North Star Ultimate - BUNKER FINAL V2.1 SR", overlay=true, initial_capital=10000, currency=currency.USD)
+
+// =========================================================
+// PARAMÈTRES
+// =========================================================
+groupTrend = "Tendance / Moyennes"
+emaFastLen = input.int(9, "EMA Rapide", group=groupTrend)
+emaMidLen  = input.int(20, "EMA Intermédiaire", group=groupTrend)
+emaLongLen = input.int(200, "EMA Longue", group=groupTrend)
+penteMin   = input.float(0.01, "Pente min EMA200 (%)", step=0.01, group=groupTrend)
+
+groupKC = "Canal Keltner"
+kcLen  = input.int(20, "KC Length", group=groupKC)
+kcMult = input.float(2.0, "KC Multiplicateur", step=0.1, group=groupKC)
+
+groupMom = "Momentum / Volume"
+rsiLen   = input.int(14, "RSI Length", group=groupMom)
+rsiMin   = input.float(52.0, "RSI minimum", step=0.1, group=groupMom)
+volMult  = input.float(1.2, "Volume x moyenne", step=0.1, group=groupMom)
+
+groupRisk = "Gestion du risque"
+riskPct = input.float(1.0, "Risque par trade (%)", step=0.1, group=groupRisk) / 100.0
+atrLen  = input.int(14, "ATR Length", group=groupRisk)
+slMult  = input.float(2.0, "ATR Stop Mult.", step=0.1, group=groupRisk)
+rr      = input.float(2.5, "R/R Ratio max", step=0.1, group=groupRisk)
+
+groupSession = "Session"
+sess = input.session("0930-1600", "Session", group=groupSession)
+tz   = input.string("America/New_York", "Timezone", group=groupSession)
+
+groupCompress = "Compression / Range"
+bbLen       = input.int(20, "BB Longueur", group=groupCompress)
+bbMult      = input.float(2.0, "BB Mult", step=0.1, group=groupCompress)
+sqWarnPct   = input.float(3.0, "Compression jaune si largeur BB % <", step=0.1, group=groupCompress)
+sqStrongPct = input.float(2.0, "Compression rouge si largeur BB % <", step=0.1, group=groupCompress)
+
+groupHTF = "Multi-Timeframe"
+useHTFTrend = input.bool(true, "Utiliser filtre tendance 1H", group=groupHTF)
+htfTf = input.timeframe("60", "Timeframe tendance", group=groupHTF)
+
+groupMarket = "Filtre Marché Global"
+useMarketFilter = input.bool(true, "Activer filtre marché global", group=groupMarket)
+spySymbol = input.symbol("AMEX:SPY", "SPY", group=groupMarket)
+qqqSymbol = input.symbol("NASDAQ:QQQ", "QQQ", group=groupMarket)
+vixSymbol = input.symbol("CBOE:VIX", "VIX", group=groupMarket)
+
+groupSR = "Support / Résistance"
+srLen = input.int(20, "Fenêtre SR (bougies)", minval=5, group=groupSR)
+spaceWarnPct = input.float(0.80, "SPACE jaune si résistance < (%)", step=0.1, group=groupSR)
+spaceBlockPct = input.float(0.35, "SPACE rouge si résistance < (%)", step=0.05, group=groupSR)
+showSRLines = input.bool(true, "Afficher Support / Résistance", group=groupSR)
+
+groupTable = "Tableau BUNKER"
+vPos     = input.string("Centre", "Position verticale", options=["Haut", "Centre", "Bas"], group=groupTable)
+hPos     = input.string("Centre", "Position horizontale", options=["Gauche", "Centre", "Droite"], group=groupTable)
+tblSize  = input.string("Moyen", "Taille BUNKER", options=["Petit", "Moyen", "Grand"], group=groupTable)
+
+groupVisu = "Visuel"
+showEMA9        = input.bool(true, "Afficher EMA9", group=groupVisu)
+showEMA20       = input.bool(true, "Afficher EMA20", group=groupVisu)
+showEMA200      = input.bool(true, "Afficher EMA200", group=groupVisu)
+showKC          = input.bool(true, "Afficher Keltner", group=groupVisu)
+showKCFill      = input.bool(true, "Remplir Keltner", group=groupVisu)
+showStop        = input.bool(true, "Afficher Stop", group=groupVisu)
+showSession     = input.bool(true, "Fond session actif", group=groupVisu)
+showSignals     = input.bool(true, "Afficher Signal Achat", group=groupVisu)
+showSetupReady  = input.bool(true, "Afficher Setup Ready", group=groupVisu)
+
+// =========================================================
+// COULEURS
+// =========================================================
+bullColor    = color.rgb(76, 175, 80)
+warnColor    = color.rgb(255, 193, 7)
+bearColor    = color.rgb(244, 67, 54)
+infoColor    = color.rgb(255, 235, 59)
+neutralColor = color.rgb(189, 189, 189)
+textColor    = color.white
+headBg       = color.rgb(26, 35, 126)
+panelBg      = color.new(color.rgb(20, 24, 34), 20)
+borderColor  = color.rgb(120, 120, 120)
+srResColor   = color.rgb(255, 152, 0)
+srSupColor   = color.rgb(120, 200, 255)
+
+txtSize = tblSize == "Petit" ? size.small : tblSize == "Grand" ? size.large : size.normal
+
+// =========================================================
+// POSITION TABLEAU
+// =========================================================
+tblPos = position.middle_center
+
+if vPos == "Haut" and hPos == "Gauche"
+    tblPos := position.top_left
+else if vPos == "Haut" and hPos == "Centre"
+    tblPos := position.top_center
+else if vPos == "Haut" and hPos == "Droite"
+    tblPos := position.top_right
+else if vPos == "Centre" and hPos == "Gauche"
+    tblPos := position.middle_left
+else if vPos == "Centre" and hPos == "Centre"
+    tblPos := position.middle_center
+else if vPos == "Centre" and hPos == "Droite"
+    tblPos := position.middle_right
+else if vPos == "Bas" and hPos == "Gauche"
+    tblPos := position.bottom_left
+else if vPos == "Bas" and hPos == "Centre"
+    tblPos := position.bottom_center
+else
+    tblPos := position.bottom_right
+
+// =========================================================
+// CALCULS PRINCIPAUX
+// =========================================================
+ema9   = ta.ema(close, emaFastLen)
+ema20  = ta.ema(close, emaMidLen)
+ema200 = ta.ema(close, emaLongLen)
+
+rsiVal = ta.rsi(close, rsiLen)
+atrVal = ta.atr(atrLen)
+volMA  = ta.sma(volume, 20)
+volRatio = volMA != 0 ? volume / volMA : na
+
+// Keltner
+kcBasis = ema20
+kcUpper = kcBasis + atrVal * kcMult
+kcLower = kcBasis - atrVal * kcMult
+
+// Bollinger / compression
+bbBasis = ta.sma(close, bbLen)
+bbDev   = ta.stdev(close, bbLen) * bbMult
+bbUpper = bbBasis + bbDev
+bbLower = bbBasis - bbDev
+bbWidthPct = bbBasis != 0 ? ((bbUpper - bbLower) / bbBasis) * 100 : na
+
+compressStrong = bbWidthPct < sqStrongPct
+compressWarn   = bbWidthPct < sqWarnPct and not compressStrong
+compressAny    = compressStrong or compressWarn
+
+// Session
+active = not na(time(timeframe.period, sess, tz))
+
+// Tendance locale
+pente = ((ema200 - ema200[5]) / ema200[5]) * 100
+trendLocalOK = close > ema200 and pente > penteMin
+
+// Distance EMA200
+dist200 = ema200 != 0 ? ((close - ema200) / ema200) * 100 : na
+
+// Momentum
+momFast = ta.stoch(close, high, low, 14)
+momSlow = ta.sma(momFast, 3)
+momentumOK = momFast > momSlow
+
+// Prix / volume / range
+priceGood = close > ema20 and close > ema200
+priceWeak = close < ema20 or close < ema200
+
+volGood = volume > volMA * volMult
+volLow  = volume < volMA * 0.9
+
+rangeLikely = math.abs(pente) < 0.08 and math.abs(dist200) < 0.30 and rsiVal > 47 and rsiVal < 53
+
+// ATR move
+dayMove = high - low
+atrMove = atrVal != 0 ? dayMove / atrVal : na
+
+// Pré-breakout
+setupReady  = compressAny and close > ema20 and rsiVal > 50 and volume >= volMA and momentumOK
+
+// =========================================================
+// SUPPORT / RÉSISTANCE
+// =========================================================
+resistance = ta.highest(high, srLen)
+support    = ta.lowest(low, srLen)
+
+distResPct = close != 0 ? ((resistance - close) / close) * 100 : na
+distSupPct = close != 0 ? ((close - support) / close) * 100 : na
+
+spaceBlocked = distResPct <= spaceBlockPct
+spaceWarn    = distResPct <= spaceWarnPct and not spaceBlocked
+spaceOK      = not spaceBlocked and not spaceWarn
+
+spaceText  = spaceBlocked ? "BLOQUE" : spaceWarn ? "LIMITE" : "OK"
+spaceColor = spaceBlocked ? bearColor : spaceWarn ? warnColor : bullColor
+
+// =========================================================
+// FILTRE TENDANCE 1H
+// =========================================================
+htfClose  = request.security(syminfo.tickerid, htfTf, close)
+htfEMA200 = request.security(syminfo.tickerid, htfTf, ta.ema(close, emaLongLen))
+htfPente  = request.security(syminfo.tickerid, htfTf, ((ta.ema(close, emaLongLen) - ta.ema(close, emaLongLen)[5]) / ta.ema(close, emaLongLen)[5]) * 100)
+
+htfBull = htfClose > htfEMA200 and htfPente > penteMin
+htfBear = htfClose < htfEMA200 and htfPente < -penteMin
+htfText = htfBull ? "BULL" : htfBear ? "BEAR" : "RANGE"
+htfColor = htfBull ? bullColor : htfBear ? bearColor : warnColor
+
+trendHTFOK = not useHTFTrend or htfBull
+
+// =========================================================
+// FILTRE MARCHÉ GLOBAL
+// =========================================================
+spyClose = request.security(spySymbol, timeframe.period, close)
+spyEMA20 = request.security(spySymbol, timeframe.period, ta.ema(close, 20))
+spyEMA200 = request.security(spySymbol, timeframe.period, ta.ema(close, 200))
+
+qqqClose = request.security(qqqSymbol, timeframe.period, close)
+qqqEMA20 = request.security(qqqSymbol, timeframe.period, ta.ema(close, 20))
+qqqEMA200 = request.security(qqqSymbol, timeframe.period, ta.ema(close, 200))
+
+vixClose = request.security(vixSymbol, timeframe.period, close)
+vixEMA20 = request.security(vixSymbol, timeframe.period, ta.ema(close, 20))
+
+spyBull = spyClose > spyEMA20 and spyClose > spyEMA200
+qqqBull = qqqClose > qqqEMA20 and qqqClose > qqqEMA200
+vixCalm = vixClose < vixEMA20
+
+marketBull = spyBull and qqqBull and vixCalm
+marketText = marketBull ? "OK" : "FAIBLE"
+marketColor = marketBull ? bullColor : bearColor
+
+marketFilterOK = not useMarketFilter or marketBull
+
+// =========================================================
+// ENTRÉE
+// =========================================================
+crossNow = ta.crossover(ema9, ema20)
+crossRecent = crossNow or ta.barssince(crossNow) <= 2
+stackedBull = ema9 > ema20 and ema20 > ema200
+
+longCondition =
+     barstate.isconfirmed and
+     active and
+     stackedBull and
+     crossRecent and
+     close > ema20 and
+     close > ema200 and
+     trendLocalOK and
+     trendHTFOK and
+     marketFilterOK and
+     not spaceBlocked and
+     rsiVal > rsiMin and
+     volGood and
+     momentumOK and
+     strategy.position_size == 0
+
+// =========================================================
+// POSITION SIZING PAR RISQUE
+// =========================================================
+longStopBase = ta.highest(high, atrLen) - (atrVal * slMult)
+riskPerShare = close - longStopBase
+capitalRisk  = strategy.equity * riskPct
+posSize      = riskPerShare > 0 ? math.floor(capitalRisk / riskPerShare) : 0
+
+// =========================================================
+// GESTION DE POSITION
+// =========================================================
+var float entryPrice = na
+var float trailStop  = na
+var bool tp1Done     = false
+
+if longCondition and posSize > 0
+    entryPrice := close
+    trailStop := longStopBase
+    tp1Done := false
+    strategy.entry("L", strategy.long, qty=posSize)
+
+if strategy.position_size > 0
+    trailStop := na(trailStop) ? longStopBase : math.max(trailStop, longStopBase)
+
+    if high >= kcUpper and not tp1Done
+        tp1Done := true
+        strategy.close("L", qty_percent=50, comment="TP1 KC Upper")
+        strategy.exit("BE", from_entry="L", stop=entryPrice)
+
+    rrTarget = entryPrice + (entryPrice - longStopBase) * rr
+    strategy.exit("Stop/TP", from_entry="L", stop=trailStop, limit=rrTarget)
+else
+    entryPrice := na
+    trailStop := na
+    tp1Done := false
+
+// =========================================================
+// VISUELS
+// =========================================================
+plot(showEMA9 ? ema9 : na, color=color.rgb(0, 188, 212), linewidth=1, title="EMA9")
+plot(showEMA20 ? ema20 : na, color=color.rgb(255, 152, 0), linewidth=2, title="EMA20")
+plot(showEMA200 ? ema200 : na, color=color.new(color.white, 20), linewidth=3, title="EMA200")
+
+plotKCUpper = plot(showKC ? kcUpper : na, color=color.new(borderColor, 35), linewidth=1, title="KC Upper")
+plotKCLower = plot(showKC ? kcLower : na, color=color.new(borderColor, 35), linewidth=1, title="KC Lower")
+plot(showKC ? kcBasis : na, color=color.new(color.gray, 70), linewidth=1, title="KC Basis")
+
+kcFillColor = showKC and showKCFill ? color.new(borderColor, 90) : na
+fill(plotKCUpper, plotKCLower, color=kcFillColor, title="KC Fill")
+
+plot(showStop ? trailStop : na, color=color.orange, style=plot.style_linebr, linewidth=2, title="Trailing Stop")
+
+plot(showSRLines ? resistance : na, color=color.new(srResColor, 10), linewidth=2, title="Résistance")
+plot(showSRLines ? support : na, color=color.new(srSupColor, 10), linewidth=2, title="Support")
+
+bgcolor(showSession and active ? color.new(bullColor, 96) : na)
+
+plotshape(showSignals and longCondition, title="Signal Achat", style=shape.triangleup, location=location.belowbar, color=color.lime, size=size.small, text="BUY")
+plotshape(showSetupReady and setupReady and strategy.position_size == 0, title="Setup Ready", style=shape.circle, location=location.belowbar, color=warnColor, size=size.tiny, text="SET")
+
+// =========================================================
+// COULEURS D'ÉTAT
+// =========================================================
+penteColor    = trendLocalOK ? bullColor : bearColor
+distColor     = dist200 > 1.0 ? bullColor : dist200 > 0.3 ? warnColor : bearColor
+rsiColor      = rsiVal >= 60 ? bullColor : rsiVal >= 50 ? warnColor : bearColor
+momColor      = momentumOK ? bullColor : bearColor
+priceColor    = priceGood ? bullColor : priceWeak ? bearColor : warnColor
+volumeColor   = volGood ? bullColor : volLow ? bearColor : warnColor
+rangeColor    = rangeLikely ? bearColor : bullColor
+compressColor = compressStrong ? bearColor : compressWarn ? warnColor : bullColor
+statusColor   = strategy.position_size != 0 ? (tp1Done ? bullColor : infoColor) : neutralColor
+atrColor      = atrMove < 0.8 ? bullColor : atrMove <= 1.5 ? warnColor : bearColor
+
+// =========================================================
+// TEXTES ÉTAT
+// =========================================================
+momText      = momentumOK ? "OK" : "WAIT"
+priceText    = priceGood ? "OK" : priceWeak ? "FAIBLE" : "MOYEN"
+volumeText   = volGood ? "FORT" : volLow ? "BAS" : "MOYEN"
+compressText = compressStrong ? "SQUEEZE" : compressWarn ? "SETUP" : "LIBRE"
+rangeText    = rangeLikely ? "ON" : "OFF"
+statusText   = strategy.position_size != 0 ? (tp1Done ? "TP1 / BE" : "IN") : "WAIT"
+setupText    = setupReady ? "READY" : "NO"
+
+// =========================================================
+// TABLEAU BUNKER
+// =========================================================
+var table ck = table.new(position=tblPos, columns=2, rows=15, bgcolor=panelBg, frame_color=borderColor, frame_width=1, border_color=borderColor, border_width=1)
+table.set_position(ck, tblPos)
+
+if barstate.islastconfirmedhistory or barstate.isrealtime
+    table.cell(ck, 0, 0, "BUNKER", bgcolor=headBg, text_color=textColor, text_size=txtSize)
+    table.cell(ck, 1, 0, "FINAL V2.1", bgcolor=headBg, text_color=textColor, text_size=txtSize)
+
+    table.cell(ck, 0, 1, "PENTE", text_color=textColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 1, str.tostring(pente, "#.##") + "%", text_color=penteColor, bgcolor=panelBg, text_size=txtSize)
+
+    table.cell(ck, 0, 2, "DIST200", text_color=textColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 2, str.tostring(dist200, "#.##") + "%", text_color=distColor, bgcolor=panelBg, text_size=txtSize)
+
+    table.cell(ck, 0, 3, "RSI", text_color=textColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 3, str.tostring(rsiVal, "#.#"), text_color=rsiColor, bgcolor=panelBg, text_size=txtSize)
+
+    table.cell(ck, 0, 4, "MOM", text_color=textColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 4, momText, text_color=momColor, bgcolor=panelBg, text_size=txtSize)
+
+    table.cell(ck, 0, 5, "PRIX", text_color=textColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 5, priceText, text_color=priceColor, bgcolor=panelBg, text_size=txtSize)
+
+    table.cell(ck, 0, 6, "VOLUME", text_color=textColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 6, str.tostring(volRatio, "#.#") + "x " + volumeText, text_color=volumeColor, bgcolor=panelBg, text_size=txtSize)
+
+    table.cell(ck, 0, 7, "ATR MOVE", text_color=textColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 7, str.tostring(atrMove, "#.##") + "x", text_color=atrColor, bgcolor=panelBg, text_size=txtSize)
+
+    table.cell(ck, 0, 8, "COMPRESS", text_color=textColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 8, compressText, text_color=compressColor, bgcolor=panelBg, text_size=txtSize)
+
+    table.cell(ck, 0, 9, "RANGE", text_color=textColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 9, rangeText, text_color=rangeColor, bgcolor=panelBg, text_size=txtSize)
+
+    table.cell(ck, 0, 10, "TREND 1H", text_color=infoColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 10, htfText, text_color=htfColor, bgcolor=panelBg, text_size=txtSize)
+
+    table.cell(ck, 0, 11, "MARCHÉ", text_color=infoColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 11, marketText, text_color=marketColor, bgcolor=panelBg, text_size=txtSize)
+
+    table.cell(ck, 0, 12, "DIST RES", text_color=infoColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 12, str.tostring(distResPct, "#.##") + "%", text_color=spaceColor, bgcolor=panelBg, text_size=txtSize)
+
+    table.cell(ck, 0, 13, "DIST SUP", text_color=infoColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 13, str.tostring(distSupPct, "#.##") + "%", text_color=infoColor, bgcolor=panelBg, text_size=txtSize)
+
+    table.cell(ck, 0, 14, "STATUT", text_color=infoColor, bgcolor=panelBg, text_size=txtSize)
+    table.cell(ck, 1, 14, statusText + " | " + setupText + " | " + spaceText, text_color=statusColor, bgcolor=panelBg, text_size=txtSize)
+
+// =========================================================
+// ALERTES
+// =========================================================
+alertcondition(longCondition, title="Signal Long", message="North Star Ultimate LONG sur {{ticker}}")
+alertcondition(setupReady, title="Setup Ready", message="North Star Ultimate SETUP READY sur {{ticker}}")
+stopHit = strategy.position_size > 0 and not na(trailStop) and close < trailStop
+alertcondition(stopHit, title="Stop touché", message="Stop touché sur {{ticker}}")
